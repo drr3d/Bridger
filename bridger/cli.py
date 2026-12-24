@@ -114,6 +114,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             args.ts_path if args.ts_path is not None else str(saved.get("ts_path") or DEFAULT_TS_PATH)
         )
         all_dirs = [Path(d) for d in (args.dirs or [])] + [Path(d) for d in (args.extras or [])]
+        if isinstance(saved.get("workspaces"), list):
+            for item in saved["workspaces"]:
+                p_str = item.get("path") if isinstance(item, dict) else item
+                if p_str and Path(str(p_str)).is_dir():
+                    all_dirs.append(Path(str(p_str)))
         workspaces = tuple(prepare_workspaces(all_dirs or [Path.cwd()]))
     except BridgerError as exc:
         print(f"Bridger error ({exc.code}): {exc.message}", file=sys.stderr)
@@ -168,6 +173,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         save_config(
             cfg_path,
             {
+                **saved,
                 "version": 1,
                 "name": args.name,
                 "profile": profile,
@@ -179,7 +185,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             },
         )
 
-    app, tool_names, pm = build_http_app(config, token=token, niowl_bridge=niowl_bridge)
+    app, tool_names, pm = build_http_app(config, token=token, niowl_bridge=niowl_bridge, config_path=cfg_path)
 
     cf_proc: Optional[subprocess.Popen[bytes]] = None
     cf_log: Optional[Path] = None
@@ -265,6 +271,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"  MCP URL   : {active_url}" + ("  [copied to clipboard]" if copied else ""), flush=True)
     print('  Bearer    : POST /mcp with header "Authorization: Bearer <token>" is also supported.', flush=True)
     print("  Health    : /healthz", flush=True)
+    print(f"  Local UI  : http://{format_url_host(tunnel_backend_host(args.host))}:{port}/ui (loopback only)", flush=True)
     print("  Press Ctrl+C to stop. (Avoid 'tailscale funnel reset' if you share Funnel paths with other apps.)", flush=True)
     print("", flush=True)
 

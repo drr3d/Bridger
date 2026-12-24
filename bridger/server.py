@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import json
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from mcp.server.mcpserver import MCPServer
@@ -11,9 +12,10 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from . import __version__
-from .config import BridgerConfig, BridgerError, TOKEN_RE
+from .config import BridgerConfig, BridgerError, TOKEN_RE, Workspace, WorkspaceManager
 from .niowl_bridge import NiOwlBridge, register_niowl_tools
 from .security import AuditLogger
+from .ui import handle_local_ui
 from .tools_edit import tool_apply_patch, tool_edit_file
 from .tools_env import tool_env_info
 from .tools_exec import ProcessManager, tool_run
@@ -63,18 +65,22 @@ def build_mcp_server(
     *,
     niowl_bridge: Optional[NiOwlBridge] = None,
     proc_manager: Optional[ProcessManager] = None,
+    workspace_manager: Optional[WorkspaceManager] = None,
 ) -> Tuple[MCPServer, List[str], ProcessManager]:
     """Construct an MCPServer with tools gated by ``config.profile`` (readonly | dev | full)."""
     pfx = config.tool_prefix
     profile = config.profile
-    workspaces = config.workspaces
+    wm = workspace_manager or WorkspaceManager(config.workspaces)
     audit = AuditLogger(config.audit_path)
     pm = proc_manager or ProcessManager()
     registered: List[str] = []
 
+    def _ws() -> Tuple[Workspace, ...]:
+        return wm.snapshot()
+
     def _call(tool_name: str, ws_hint: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> str:
         t0 = time.perf_counter()
-        ws_label = str(ws_hint or (workspaces[0].name if workspaces else ""))
+        cur_ws = _ws(); ws_label = str(ws_hint or (cur_ws[0].name if cur_ws else ""))
         try:
             data = fn(*args, **kwargs)
             audit.record(
@@ -97,7 +103,7 @@ def build_mcp_server(
             )
             return out
 
-    ws_list = ", ".join(f"{w.name} ({w.root})" for w in workspaces)
+    ws_list = ", ".join(f"{w.name} ({w.root})" for w in _ws())
     instructions_parts = [
         f"Bridger v{__version__} coding MCP server (profile: `{profile}`, prefix: `{pfx}_*`) for workspaces: {ws_list}.",
         f"- Start by calling `{pfx}_env_info` or `{pfx}_tree` to inspect repositories, sub-repos, and available tools.",
@@ -121,8 +127,8 @@ def build_mcp_server(
 
     @mcp.tool(name=n_env, annotations=_ANNOT_RO)
     def env_info(workspace: str = "", check_ports: Optional[List[int]] = None) -> str:
-        """Inspect authorized workspaces, git/sub-repos, OS, Python version, installed CLI tools/shells, and optional localhost ports."""
-        return _call(n_env, workspace, tool_env_info, workspaces, workspace=workspace, check_ports=check_ports, profile=profile)
+        """Inspect authorized _ws(), git/sub-repos, OS, Python version, installed CLI tools/shells, and optional localhost ports."""
+        return _call(n_env, workspace, tool_env_info, _ws(), workspace=workspace, check_ports=check_ports, profile=profile)
 
     n_tree = f"{pfx}_tree"
     registered.append(n_tree)
@@ -141,7 +147,7 @@ def build_mcp_server(
             n_tree,
             workspace,
             tool_tree,
-            workspaces,
+            _ws(),
             path=path,
             depth=depth,
             glob=glob,
@@ -165,7 +171,7 @@ def build_mcp_server(
             n_read,
             workspace,
             tool_read_files,
-            workspaces,
+            _ws(),
             files=files,
             include_hash=include_hash,
             workspace=workspace,
@@ -191,7 +197,7 @@ def build_mcp_server(
             n_search,
             workspace,
             tool_search,
-            workspaces,
+            _ws(),
             pattern=pattern,
             path=path,
             glob=glob,
@@ -213,7 +219,7 @@ def build_mcp_server(
             n_sym,
             workspace,
             tool_symbols,
-            workspaces,
+            _ws(),
             path=path,
             kind=kind,
             workspace=workspace,
@@ -236,7 +242,7 @@ def build_mcp_server(
             n_ref,
             workspace,
             tool_references,
-            workspaces,
+            _ws(),
             symbol=symbol,
             path=path,
             glob=glob,
@@ -262,7 +268,7 @@ def build_mcp_server(
             n_git_ro,
             workspace,
             tool_git_inspect,
-            workspaces,
+            _ws(),
             action=action,
             subdir=subdir,
             path=path,
@@ -315,7 +321,7 @@ def build_mcp_server(
                 n_write,
                 workspace,
                 tool_write_file,
-                workspaces,
+                _ws(),
                 path=path,
                 content=content,
                 overwrite=overwrite,
@@ -341,7 +347,7 @@ def build_mcp_server(
                 n_fops,
                 workspace,
                 tool_file_ops,
-                workspaces,
+                _ws(),
                 action=action,
                 path=path,
                 destination=destination,
@@ -369,7 +375,7 @@ def build_mcp_server(
                 n_edit,
                 workspace,
                 tool_edit_file,
-                workspaces,
+                _ws(),
                 path=path,
                 edits=edits,
                 target=target,
@@ -391,7 +397,7 @@ def build_mcp_server(
                 n_patch,
                 workspace,
                 tool_apply_patch,
-                workspaces,
+                _ws(),
                 patch=patch,
                 dry_run=dry_run,
                 workspace=workspace,
@@ -416,7 +422,7 @@ def build_mcp_server(
                 n_git_wr,
                 workspace,
                 tool_git_write,
-                workspaces,
+                _ws(),
                 action=action,
                 subdir=subdir,
                 files=files,
@@ -445,7 +451,7 @@ def build_mcp_server(
                 n_run,
                 workspace,
                 tool_run,
-                workspaces,
+                _ws(),
                 command=command,
                 subdir=subdir,
                 timeout=timeout,
@@ -454,6 +460,14 @@ def build_mcp_server(
                 env=env,
                 workspace=workspace,
             )
+
+        n_wsreq = f"{pfx}_workspace_request"
+        registered.append(n_wsreq)
+
+        @mcp.tool(name=n_wsreq, annotations=_ANNOT_MUTATE)
+        def workspace_request(path: str, name: str = "", reason: str = "") -> str:
+            """Queue a local folder addition request for Human-in-the-Loop (HITL) approval on the localhost /ui page."""
+            return _call(n_wsreq, "", wm.request_workspace, path, name=name, reason=reason)
 
     # --- Full tools (+3): background processes & interactive terminals ---
     if profile == "full":
@@ -475,7 +489,7 @@ def build_mcp_server(
                 n_pstart,
                 workspace,
                 pm.start,
-                workspaces,
+                _ws(),
                 command=command,
                 name=name,
                 subdir=subdir,
@@ -505,19 +519,29 @@ def build_mcp_server(
     if niowl_bridge is not None:
         registered.extend(register_niowl_tools(mcp, niowl_bridge))
 
+    setattr(pm, "_bridger_wm", wm)
     return mcp, registered, pm
 
 
 class TokenGateASGI:
     """Protect Streamable HTTP MCP endpoints with `/mcp/<token>` or `Authorization: Bearer <token>`."""
 
-    def __init__(self, app: Any, token: str, *, service_name: str = "bridger-mcp", profile: str = "dev") -> None:
+    def __init__(
+        self,
+        app: Any,
+        token: str,
+        *,
+        service_name: str = "bridger-mcp",
+        profile: str = "dev",
+        workspace_manager: Optional[WorkspaceManager] = None,
+    ) -> None:
         if not TOKEN_RE.match(token or ""):
             raise BridgerError("weak_token", "Access token must be 16-128 URL-safe characters.", 400)
         self.app = app
         self.token = token
         self.service_name = service_name
         self.profile = profile
+        self.workspace_manager = workspace_manager
 
     async def __call__(self, scope: Dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http":
@@ -525,6 +549,8 @@ class TokenGateASGI:
             return
 
         path = str(scope.get("path") or "/")
+        if await handle_local_ui(scope, receive, send, self.workspace_manager):
+            return
         sec_headers = [
             (b"content-type", b"application/json"),
             (b"cache-control", b"no-store"),
@@ -592,13 +618,26 @@ def build_http_app(
     token: str,
     niowl_bridge: Optional[NiOwlBridge] = None,
     proc_manager: Optional[ProcessManager] = None,
+    config_path: Optional[Path] = None,
 ) -> Tuple[Any, List[str], ProcessManager]:
     """Build a token-protected stateless Streamable HTTP ASGI app for Bridger."""
-    mcp, tool_names, pm = build_mcp_server(config, niowl_bridge=niowl_bridge, proc_manager=proc_manager)
+    shared_wm = WorkspaceManager(config.workspaces, config_path=config_path)
+    mcp, tool_names, pm = build_mcp_server(
+        config,
+        niowl_bridge=niowl_bridge,
+        proc_manager=proc_manager,
+        workspace_manager=shared_wm,
+    )
     starlette_app = mcp.streamable_http_app(
         json_response=True,
         stateless_http=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    gated = TokenGateASGI(starlette_app, token, service_name="bridger-mcp", profile=config.profile)
+    gated = TokenGateASGI(
+        starlette_app,
+        token,
+        service_name="bridger-mcp",
+        profile=config.profile,
+        workspace_manager=shared_wm,
+    )
     return gated, tool_names, pm

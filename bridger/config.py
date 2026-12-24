@@ -213,3 +213,154 @@ def select_workspace(workspaces: Sequence[Workspace], name: str = "") -> Workspa
             return ws
     available = ", ".join(w.name for w in workspaces)
     raise BridgerError("unknown_workspace", f"Workspace {key!r} is not registered. Available: {available}", 404)
+
+class WorkspaceManager:
+    """Thread-safe workspace registry with config persistence, hot-reload, and HITL approval queue."""
+
+    def __init__(
+        self,
+        initial_workspaces: Sequence[Workspace],
+        *,
+        config_path: Optional[Path] = None,
+        allow_chat_requests: bool = True,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._config_path = config_path
+        self._allow_chat_requests = bool(allow_chat_requests)
+        self._workspaces: List[Workspace] = list(initial_workspaces)
+        self._pending: Dict[str, Dict[str, Any]] = {}
+        self._version: int = 1
+
+    @property
+    def version(self) -> int:
+        with self._lock:
+            return self._version
+
+    def snapshot(self) -> Tuple[Workspace, ...]:
+        with self._lock:
+            return tuple(self._workspaces)
+
+    def _persist_workspaces_locked(self) -> None:
+        if self._config_path is None:
+            return
+        doc = load_config(self._config_path)
+        doc["workspaces"] = [{"name": w.name, "path": str(w.root)} for w in self._workspaces]
+        save_config(self._config_path, doc)
+
+    def _dedup_name_locked(self, folder_path: Path, preferred_name: str = "") -> str:
+        raw_base = str(preferred_name or folder_path.name or "ws").strip()
+        base = re.sub(r"[^a-zA-Z0-9._-]+", "_", raw_base).strip("_") or "ws"
+        existing = {w.name for w in self._workspaces}
+        if base not in existing:
+            return base
+        idx = 2
+        while f"{base}_{idx}" in existing:
+            idx += 1
+        return f"{base}_{idx}"
+
+    def add_workspace(self, raw_path: str, *, name: str = "", persist: bool = True) -> Dict[str, Any]:
+        resolved = Path(str(raw_path or "")).expanduser().resolve()
+        if not resolved.is_dir():
+            raise BridgerError("workspace_not_found", f"Directory not found: {raw_path}", 404)
+        with self._lock:
+            for w in self._workspaces:
+                if w.root == resolved:
+                    return {
+                        "added": False,
+                        "already_registered": True,
+                        "workspace": {"name": w.name, "path": str(w.root)},
+                        "version": self._version,
+                    }
+            ws_name = self._dedup_name_locked(resolved, name)
+            ws = Workspace(name=ws_name, root=resolved)
+            self._workspaces.append(ws)
+            self._version += 1
+            if persist:
+                self._persist_workspaces_locked()
+            return {
+                "added": True,
+                "workspace": {"name": ws.name, "path": str(ws.root)},
+                "count": len(self._workspaces),
+                "version": self._version,
+            }
+
+    def remove_workspace(self, name_or_path: str, *, persist: bool = True) -> Dict[str, Any]:
+        key = str(name_or_path or "").strip()
+        if not key:
+            raise BridgerError("workspace_required", "Provide workspace name or path to remove.", 400)
+        with self._lock:
+            if len(self._workspaces) <= 1:
+                raise BridgerError("last_workspace", "Cannot remove the last remaining workspace.", 409)
+            target_idx = -1
+            for i, w in enumerate(self._workspaces):
+                if w.name == key or str(w.root) == key:
+                    target_idx = i
+                    break
+            if target_idx < 0:
+                raise BridgerError("unknown_workspace", f"Workspace {key!r} is not registered.", 404)
+            removed = self._workspaces.pop(target_idx)
+            self._version += 1
+            if persist:
+                self._persist_workspaces_locked()
+            return {
+                "removed": True,
+                "workspace": {"name": removed.name, "path": str(removed.root)},
+                "count": len(self._workspaces),
+                "version": self._version,
+            }
+
+    def request_workspace(self, raw_path: str, *, name: str = "", reason: str = "") -> Dict[str, Any]:
+        if not self._allow_chat_requests:
+            raise BridgerError("chat_workspace_requests_disabled", "Chat workspace requests are disabled.", 403)
+        resolved = Path(str(raw_path or "")).expanduser().resolve()
+        if not resolved.is_dir():
+            raise BridgerError("workspace_not_found", f"Directory not found: {raw_path}", 404)
+        with self._lock:
+            for w in self._workspaces:
+                if w.root == resolved:
+                    return {
+                        "status": "already_registered",
+                        "workspace": {"name": w.name, "path": str(w.root)},
+                    }
+            for req in self._pending.values():
+                if req["status"] == "pending" and req["path"] == str(resolved):
+                    return {"status": "pending_approval", "request": dict(req)}
+            import secrets as _secrets
+            req_id = "wsreq_" + _secrets.token_hex(4)
+            entry = {
+                "request_id": req_id,
+                "path": str(resolved),
+                "name": self._dedup_name_locked(resolved, name),
+                "reason": str(reason or "").strip()[:240],
+                "status": "pending",
+                "created_at": round(time.time(), 3),
+            }
+            self._pending[req_id] = entry
+            return {"status": "pending_approval", "request": dict(entry)}
+
+    def list_pending(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [dict(r) for r in self._pending.values() if r["status"] == "pending"]
+
+    def approve_request(self, request_id: str) -> Dict[str, Any]:
+        key = str(request_id or "").strip()
+        with self._lock:
+            req = self._pending.get(key)
+            if req is None:
+                raise BridgerError("request_not_found", f"Unknown request_id: {request_id!r}", 404)
+            if req["status"] != "pending":
+                return {"approved": False, "status": req["status"], "request": dict(req)}
+            res = self.add_workspace(req["path"], name=req["name"], persist=True)
+            req["status"] = "approved"
+            req["resolved_at"] = round(time.time(), 3)
+            return {"approved": True, "request": dict(req), "workspace_result": res}
+
+    def reject_request(self, request_id: str) -> Dict[str, Any]:
+        key = str(request_id or "").strip()
+        with self._lock:
+            req = self._pending.get(key)
+            if req is None:
+                raise BridgerError("request_not_found", f"Unknown request_id: {request_id!r}", 404)
+            req["status"] = "rejected"
+            req["resolved_at"] = round(time.time(), 3)
+            return {"rejected": True, "request": dict(req)}

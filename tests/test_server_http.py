@@ -20,7 +20,7 @@ def _post_rpc(client: TestClient, path: str, payload: dict, headers: dict | None
     return client.post(path, content=json.dumps(payload), headers=hdrs)
 
 
-@pytest.mark.parametrize("profile,expected_count", [("readonly", 8), ("dev", 14), ("full", 17)])
+@pytest.mark.parametrize("profile,expected_count", [("readonly", 8), ("dev", 15), ("full", 18)])
 def test_profile_tool_counts_and_http_auth(tmp_path: Path, profile: str, expected_count: int) -> None:
     ws = Workspace(name="demo", root=tmp_path.resolve())
     token = secrets.token_urlsafe(24)
