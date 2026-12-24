@@ -20,7 +20,7 @@ Bridger gives desktop LLM UIs real local engineering capabilities—batch file r
           │  Process Mgr · HTTP Probe   │       Hot-reload & HITL approval
           │  HITL Workspace Requests    │
           └──────┬───────────────┬──────┘
-                 │               │ (optional: --niowl-dir)
+                 │               │ (optional, opt-in: --niowl-dir)
                  ▼               ▼
        Authorized Local     Shared NiOwl
        Workspaces + Git     Memory (niowl.db)
@@ -32,52 +32,88 @@ Bridger gives desktop LLM UIs real local engineering capabilities—batch file r
 
 - **Code directly from Desktop AI apps:** Combine visual debugging (screenshots, UI reviews, architecture discussions) with real local edits, test runs, and local Git commits—not just remote repository snapshots.
 - **Built for heavy coders:** Batch-read up to 15 files in a single round-trip, inspect Python AST / multi-language symbol outlines before loading full files, and apply multi-file unified diffs atomically all-or-nothing.
-- **Local Control UI (`/ui`) & HITL Folder Approval:** Add or remove authorized project folders at runtime from `http://127.0.0.1:3300/ui` with instant hot-reload and automatic persistence to `config.json`. You can also ask the AI in chat to add a folder (`bridger_workspace_request`), which queues a pending request that only activates after you click **Approve** locally.
+- **One-step first-run launchers:** `scripts/start.ps1` (Windows) and `scripts/start.sh` (macOS/Linux) automatically detect a compatible Python 3.10+ interpreter (skipping Windows Store stubs and MSYS2/MinGW Python on Windows), create `.venv`, install `requirements.txt`, and start the server.
+- **Local Control UI (`/ui`) & HITL Folder Approval:** Add or remove authorized project folders at runtime from `http://127.0.0.1:3300/ui` with instant hot-reload and automatic persistence to `config.json`. You can also ask the AI in chat to request a folder (`bridger_workspace_request`), which stays queued until you click **Approve** locally.
 - **Cross-OS terminal & process control:** First-class support for Windows (`powershell`, `pwsh`, `cmd`, Git Bash), macOS (`zsh`, `bash`), and Linux (`bash`, `zsh`, `sh`), including interactive `stdin`, `SIGINT`/`SIGTERM`, optional POSIX PTY, and clean process-tree cleanup (no zombie dev servers).
-- **Security profiles out of the box:** Switch between `--profile readonly` (safe code review), `--profile dev` (default), and `--profile full` (+ background processes & persistent shells).
-- **Optional shared memory with NiOwl:** Mount the 7 memory tools from [NiOwl](https://github.com/drr3d/NiOwl) with `--niowl-dir` so your Desktop AI and CLI coding agents share the same local `niowl.db` notes.
+- **Security profiles out of the box:** Switch between `--profile readonly` (8 tools), `--profile dev` (15 tools, default), and `--profile full` (18 tools, + background processes & persistent shells).
+- **Optional shared memory with NiOwl (opt-in):** Bridger runs **100% standalone (18 core tools)** by default. Pass `--niowl-dir` to mount the 7 memory tools from [NiOwl](https://github.com/drr3d/NiOwl) (25 tools total) so your Desktop AI and CLI coding agents share the same local `niowl.db` notes.
 
 ---
 
 ## Prerequisites
 
-- **Python 3.10+** (`python --version` or `python3 --version`)
-- **Git** (optional, required for Git tools and cloning)
-- **HTTPS tunnel** *(only needed when connecting from cloud/desktop MCP clients that require a public HTTPS endpoint)*:
-  - **[Tailscale](https://tailscale.com/)** with **Tailscale Funnel** enabled *(recommended for a permanent MagicDNS URL)*, **or**
-  - **[`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)** *(zero-account Cloudflare Quick Tunnel for temporary HTTPS URLs)*
-- **`ripgrep` (`rg`)** *(optional—`bridger_search` uses `rg` automatically if installed, and falls back to pure Python otherwise)*
+- **Python 3.10–3.13** *(recommended)*:
+  - **Windows:** Install official Windows Python from [python.org](https://www.python.org/downloads/) (check **"Add python.exe to PATH"**) or use `uv`-managed Windows CPython. Avoid Microsoft Store stubs (`WindowsApps\python.exe`) and MSYS2/MinGW Python—they create Unix-style `.venv/bin` layouts and often fail to install binary wheels on Windows.
+  - **macOS / Linux:** Python 3.10+ with the `venv` module (`sudo apt install python3-venv` on Debian/Ubuntu if needed).
+- **Git** *(optional—required for Git tools, or download the repository as a ZIP archive)*.
+- **HTTPS tunnel** *(only required when connecting from remote/cloud-backed MCP clients such as Gemini Desktop)*:
+  - **[Tailscale](https://tailscale.com/)** with **MagicDNS** and **Tailscale Funnel** enabled in your Tailscale admin console *(recommended for a permanent HTTPS URL across restarts)*, **or**
+  - **[`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)** *(zero-account Cloudflare Quick Tunnel for temporary HTTPS URLs)*.
+- **`ripgrep` (`rg`)** *(optional—`bridger_search` uses `rg` automatically if installed, and falls back to pure Python otherwise)*.
 
 ---
 
-## Installation
+## Installation (Fresh Setup)
 
-### Windows (PowerShell)
+### Step 1: Get Bridger
 
+Either clone the repository with Git:
+
+```sh
+git clone https://github.com/drr3d/Bridger.git
+cd Bridger
+```
+
+Or click **Code → Download ZIP** on GitHub, extract the archive, and open a terminal inside the extracted `Bridger-main` folder.
+
+### Step 2: Setup & Launch
+
+#### Option A — One-Step Auto-Setup (Recommended)
+
+You can run the launcher script directly after cloning or extracting the ZIP. On first run, it automatically finds a compatible Python 3.10+ (preferring native Windows CPython on Windows), creates `.venv`, installs `requirements.txt`, and launches Bridger:
+
+**Windows (PowerShell):**
 ```powershell
-git clone https://github.com/drr3d/Bridger.git
-cd Bridger
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1 `
+  --dir (Get-Location).Path `
+  --profile full `
+  --tunnel tailscale `
+  --ts-path /bridger
 ```
 
-### macOS / Linux
-
+**macOS / Linux:**
 ```sh
-git clone https://github.com/drr3d/Bridger.git
-cd Bridger
+sh scripts/start.sh \
+  --dir "$(pwd)" \
+  --profile full \
+  --tunnel tailscale \
+  --ts-path /bridger
+```
+
+*(Set `BRIDGER_NO_AUTO_SETUP=1` if you want to disable automatic `.venv` creation / `pip install`.)*
+
+#### Option B — Manual Virtual Environment Setup
+
+If you prefer to create `.venv` yourself before running the launcher:
+
+**Windows (PowerShell):**
+```powershell
+# Use the Windows Python Launcher (py -3) to avoid MSYS2 or Windows Store stubs
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+*(Calling `.\.venv\Scripts\python.exe` directly avoids PowerShell Execution Policy errors on `Activate.ps1`.)*
+
+**macOS / Linux:**
+```sh
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
-### Optional: Editable Install (`bridger` CLI command + dev/test tools)
-
-If you want the `bridger` command available inside your virtual environment (and `pytest` to run the test suite):
-
+**Optional: Editable install (`bridger` CLI command + `pytest` dev dependencies):**
 ```sh
-pip install -e ".[dev]"
+# Windows: .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+# macOS/Linux: .venv/bin/python -m pip install -e ".[dev]"
 ```
 
 ---
@@ -162,17 +198,18 @@ On first launch, Bridger automatically generates a 192-bit access token, saves i
 
 #### Gemini Desktop (or any Streamable HTTP MCP Client)
 
-1. Start Bridger with `--tunnel tailscale` or `--tunnel cloudflared`.
+1. Start Bridger with `--tunnel tailscale` or `--tunnel cloudflared` and keep the terminal open during your session.
 2. In Gemini Desktop, open **Connectors → + Custom** (or **Developer Mode → Connect to an MCP server**).
 3. Paste the **MCP URL** printed by Bridger (`https://<your-host>/bridger/mcp/<token>`).
 4. Under **Additional settings**, select **None** (the secret token is already in the URL path) and click **Connect**.
-5. For MCP clients that support custom HTTP headers, you can also point to `POST https://<your-host>/bridger/mcp` with header `Authorization: Bearer <token>`.
+5. Verify the available actions list shows **18 `bridger_*` tools** for `--profile full` *(or 25 if you enabled `--niowl-dir` — see the NiOwl section below)*.
+6. For MCP clients that support custom HTTP headers, `POST https://<your-host>/bridger/mcp` with `Authorization: Bearer <token>` is also supported.
 
-> **Reuse across restarts:** Your generated token is persisted in `config.json`. When you restart Bridger later with Tailscale Funnel, the MCP URL stays the same—you do not need to re-add the connector. To rotate the token at any time, run with `--reset-token`.
+> **Reuse across restarts:** Your generated token and approved workspaces are persisted in `config.json`. When you restart Bridger later with Tailscale Funnel, your MCP URL stays the same—you do not need to recreate the connector.
 
 #### Claude Desktop / IDE / CLI MCP Hosts (`stdio` Mode)
 
-No tunnel or HTTP port is needed for local `stdio` MCP hosts. Add Bridger to your MCP client configuration:
+No tunnel or HTTP port is needed for local `stdio` MCP hosts. After creating `.venv` and installing `requirements.txt`, add Bridger to your MCP client configuration:
 
 ```json
 {
@@ -196,15 +233,15 @@ No tunnel or HTTP port is needed for local `stdio` MCP hosts. Add Bridger to you
 
 ### 3. Managing Workspaces at Runtime (Local UI `/ui` & Chat HITL)
 
-You do **not** need to edit launch scripts or restart Bridger every time you switch projects:
+You do **not** need to edit launch scripts or restart Bridger when switching projects:
 
 1. **Direct via Local Control UI:**
    - Open **`http://127.0.0.1:3300/ui`** in your local browser.
    - Enter any local folder path and an optional label, then click **Add Folder** (or click **Remove** on an existing workspace).
-   - Changes **hot-reload immediately** and are automatically saved to `config.json` for future restarts.
+   - Changes **hot-reload immediately** and are saved to `config.json` for future restarts.
 2. **From Chat with Human-in-the-Loop (HITL) Approval:**
    - Ask your AI in chat: *"Request access to folder `/path/to/another-repo`."*
-   - The AI calls `bridger_workspace_request`, which places the folder in the **Pending Chat Workspace Requests (HITL)** queue without granting access yet.
+   - The AI calls `bridger_workspace_request`, placing the folder in the **Pending Chat Workspace Requests (HITL)** queue without granting access yet.
    - Open **`http://127.0.0.1:3300/ui`** on your machine and click **Approve** (or **Reject**).
    - Once approved, the new workspace is immediately usable in the same chat session—no restart required.
 
@@ -212,19 +249,29 @@ You do **not** need to edit launch scripts or restart Bridger every time you swi
 
 ---
 
+### 4. Rotating Tokens or Doing a Clean Reset
+
+- **Rotate access token only** (invalidates the old MCP URL while keeping saved workspaces):
+  ```sh
+  sh scripts/start.sh --reset-token
+  ```
+- **Start completely fresh** (new token and cleared saved workspace list): stop Bridger and delete `%LOCALAPPDATA%\Bridger\config.json` (Windows) or `~/.config/bridger/config.json` (macOS/Linux), then launch Bridger again.
+
+---
+
 ## Security Profiles (`--profile`)
 
-| Profile | Tools Enabled | Best For |
+| Profile | Core Tools Enabled | Best For |
 |---|---|---|
-| `readonly` | 8 inspection tools (`env_info`, `tree`, `read_files`, `search`, `symbols`, `references`, `git_inspect`, `http_probe`) | Code review, architecture Q&A, auditing untrusted prompts |
-| `dev` *(default)* | `readonly` + 7 file/edit/git/shell/HITL tools (`write_file`, `file_ops`, `edit_file`, `apply_patch`, `git_write`, `run`, `workspace_request`) | Day-to-day coding, refactoring, running tests & linters, local commits |
-| `full` | `dev` + 3 process manager tools (`proc_start`, `proc_logs`, `proc_ctl`) | Running dev servers, watchers, REPLs, and persistent interactive shells |
+| `readonly` | **8** inspection tools (`env_info`, `tree`, `read_files`, `search`, `symbols`, `references`, `git_inspect`, `http_probe`) | Code review, architecture Q&A, auditing untrusted prompts |
+| `dev` *(default)* | **15** tools (`readonly` + `write_file`, `file_ops`, `edit_file`, `apply_patch`, `git_write`, `run`, `workspace_request`) | Day-to-day coding, refactoring, running tests & linters, local commits |
+| `full` | **18** tools (`dev` + `proc_start`, `proc_logs`, `proc_ctl`) | Running dev servers, watchers, REPLs, and persistent interactive shells |
 
 ---
 
 ## Tool Reference (18 Core Tools)
 
-All tool names default to the `bridger_` prefix (customizable via `--tool-prefix` if you run multiple instances).
+All core tool names default to the `bridger_` prefix (customizable via `--tool-prefix` if you run multiple instances).
 
 ### Inspection & Navigation (`readonly`, `dev`, `full`)
 
@@ -261,20 +308,70 @@ All tool names default to the `bridger_` prefix (customizable via `--tool-prefix
 
 ---
 
-## Optional: Shared Memory with NiOwl
+## Optional: Shared Memory with NiOwl (18 → 25 Tools)
 
-Bridger works completely standalone. If you also use [NiOwl](https://github.com/drr3d/NiOwl) to share engineering notes between CLI agents and Desktop AI apps, pass `--niowl-dir`:
+Bridger works **100% standalone** with **18 core tools** (in `--profile full`). If you want persistent, offline-capable cross-agent memory shared between your CLI coding agents (Claude Code, Gemini CLI, Antigravity, Codex) and your Desktop AI, you can optionally mount [NiOwl](https://github.com/drr3d/NiOwl) directly onto the same Bridger MCP endpoint.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\start.ps1 `
-  --dir C:\path\to\your\project `
-  --profile full `
-  --tunnel tailscale `
-  --niowl-dir C:\path\to\NiOwl `
-  --niowl-client agy
-```
+> **Important — Opt-In by Design (Not Auto-Detected):**
+> Downloading or cloning NiOwl onto your computer does **not** automatically enable NiOwl tools inside Bridger. Bridger never scans your disk for other folders—you must explicitly pass `--niowl-dir <path-to-NiOwl>` when starting Bridger.
 
-This mounts all 7 NiOwl memory tools (`niowl_status`, `niowl_search`, `niowl_get`, `niowl_ask`, `niowl_save`, `niowl_delete`, `niowl_page`) onto the same Bridger endpoint (25 tools total in `full` profile), sharing `niowl.db` across clients.
+### How to Enable NiOwl in Bridger
+
+1. **Get NiOwl locally:**
+   ```sh
+   git clone https://github.com/drr3d/NiOwl.git
+   ```
+   *(Or point `--niowl-dir` to your existing NiOwl repository or plugin directory containing `niowl/mcp/niowl_lib/tools.py` or `mcp/niowl_lib/tools.py`.)*
+
+2. **Launch Bridger with `--niowl-dir` (and optional `--niowl-client`):**
+
+   **Windows (PowerShell):**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\start.ps1 `
+     --dir C:\path\to\your\project `
+     --profile full `
+     --tunnel tailscale `
+     --ts-path /bridger `
+     --niowl-dir C:\path\to\NiOwl `
+     --niowl-client agy
+   ```
+
+   **macOS / Linux:**
+   ```sh
+   sh scripts/start.sh \
+     --dir /path/to/your/project \
+     --profile full \
+     --tunnel tailscale \
+     --ts-path /bridger \
+     --niowl-dir /path/to/NiOwl \
+     --niowl-client agy
+   ```
+
+3. **Verify the startup banner:** Bridger will report **`25 tools`** (`18` `bridger_*` + `7` `niowl_*`) and print the active local SQLite store (`niowl.db`):
+   ```text
+     Profile   : full (25 tools)
+     NiOwl     : ~/.local/share/niowl/niowl.db (14 notes, client=agy, NIRINA=local only)
+   ```
+
+4. **Refresh / Sync your MCP connector:** If Bridger was already connected to Gemini Desktop with 18 tools, open the Bridger connector menu (**`...` → Sync / Refresh**, or disconnect and reconnect) so the client loads the 7 newly mounted `niowl_*` tools.
+
+### What the 7 NiOwl Tools Provide
+
+| Tool | Purpose |
+|---|---|
+| `niowl_status` | Show local `niowl.db` note counts and whether an optional local NIRINA server is paired |
+| `niowl_search` | Search saved notes, knowledge base, and local memory across projects |
+| `niowl_get` | Fetch the full content of a note by ID |
+| `niowl_ask` | Ask questions grounded in your saved NiOwl notes |
+| `niowl_save` | Save a structured project note to local `niowl.db` (shared across clients) |
+| `niowl_delete` | Delete a saved note by ID |
+| `niowl_page` | Paginate through long notes or search results |
+
+### How Shared Storage Works
+
+- **Offline-first by default:** Notes are stored in your local user database (`%LOCALAPPDATA%\NiOwl\niowl.db` on Windows or `~/.local/share/niowl/niowl.db` on macOS/Linux). No API key or cloud account is required.
+- **Shared across agents:** Any NiOwl-enabled client on the same OS user account reads and writes the same `niowl.db`.
+- **Optional NIRINA pairing:** If you run a local NIRINA server, NiOwl automatically pairs with it (or you can pass `--niowl-url` to override the endpoint).
 
 ---
 
@@ -284,8 +381,8 @@ This mounts all 7 NiOwl memory tools (`niowl_status`, `niowl_search`, `niowl_get
 |---|---|---|
 | `--dir DIR` | current working directory | Authorized workspace root (repeatable) |
 | `--extra DIR` | *(none)* | Additional workspace root (repeatable) |
-| `--profile` | `dev` | `readonly`, `dev`, or `full` |
-| `--tool-prefix` | `bridger` | Prefix for tool names (`<prefix>_*`) |
+| `--profile` | `dev` | `readonly` (8 tools), `dev` (15 tools), or `full` (18 tools) |
+| `--tool-prefix` | `bridger` | Prefix for core tool names (`<prefix>_*`) |
 | `--mode` | `http` | `http` (Streamable HTTP) or `stdio` |
 | `--host` | `127.0.0.1` | Local HTTP bind address |
 | `--port` | `3300` | Local HTTP port |
@@ -298,13 +395,69 @@ This mounts all 7 NiOwl memory tools (`niowl_status`, `niowl_search`, `niowl_get
 | `--allow-remote-probe` | off | Allow `bridger_http_probe` to reach non-loopback URLs |
 | `--no-audit` | off | Disable JSONL audit log (`audit.jsonl`) |
 | `--no-clipboard` | off | Do not copy the MCP URL to clipboard on startup |
-| `--niowl-dir PATH` | *(disabled)* | Mount NiOwl's 7 memory tools from a local NiOwl folder |
+| `--niowl-dir PATH` | *(disabled)* | Opt-in: mount NiOwl's 7 memory tools from a local NiOwl folder |
 | `--niowl-client` | `other` | NiOwl client identity (`claude-code`, `agy`, `codex`, `other`) |
+| `--niowl-url URL` | *(auto)* | Optional NIRINA plugin API URL override for NiOwl |
 
-Environment variables:
+### Environment Variables
+
 - `BRIDGER_HOME`: overrides the user config/audit directory.
 - `BRIDGER_TOKEN`: explicit access token (not written to `config.json`).
-- `BRIDGER_PYTHON`: Python 3.10+ executable used by `scripts/start.ps1` and `scripts/start.sh`.
+- `BRIDGER_PYTHON`: explicit Python 3.10+ executable used by `scripts/start.ps1` and `scripts/start.sh`. If it already has Bridger's dependencies installed, the launcher uses it directly without creating a new `.venv`.
+- `BRIDGER_NO_AUTO_SETUP=1`: disables automatic `.venv` creation and `pip install -r requirements.txt` in `scripts/start.ps1` and `scripts/start.sh`.
+
+---
+
+## Troubleshooting
+
+### 1. `ModuleNotFoundError: No module named 'mcp'`
+This happens when Bridger is launched with a global Python interpreter that does not have `requirements.txt` installed.
+- **Fix:** Run via `scripts\start.ps1` (Windows) or `scripts/start.sh` (macOS/Linux)—they automatically create `.venv` and install `requirements.txt`. Or manually install dependencies into `.venv`:
+  ```powershell
+  # Windows
+  .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+  ```
+
+### 2. Windows: `.\.venv\Scripts\python.exe` is not recognized after `python -m venv .venv`
+On Windows, `python` in `PATH` often points to either:
+- **MSYS2 / Git Bash Python** (`C:\msys64\...\python.exe`), which creates `.venv\bin\python.exe` instead of `.venv\Scripts\python.exe`, or
+- **Microsoft Store alias stub** (`...\WindowsApps\python.exe`), which exits without creating `.venv`.
+
+**Fix:**
+1. Check which `python` is first in your `PATH`:
+   ```powershell
+   Get-Command python, py -ErrorAction SilentlyContinue
+   ```
+2. Delete the broken `.venv` and let `scripts\start.ps1` auto-detect your native Windows Python (it checks `py`, PEP 514 Windows Registry, standard install paths, and `uv`-managed CPython while skipping `WindowsApps` and MSYS2):
+   ```powershell
+   Remove-Item -Recurse -Force .venv -ErrorAction SilentlyContinue
+   powershell -ExecutionPolicy Bypass -File scripts\start.ps1 --dir (Get-Location).Path --profile full --tunnel tailscale
+   ```
+3. Or point `$env:BRIDGER_PYTHON` directly to an official Windows Python 3.10–3.13 executable (`python.exe`).
+
+### 3. Windows: PowerShell blocks `Activate.ps1` (Execution Policy)
+You do **not** need to run `Activate.ps1` at all. Use `scripts\start.ps1` with `-ExecutionPolicy Bypass`, or invoke `.\.venv\Scripts\python.exe` directly.
+
+### 4. Linux (Debian / Ubuntu): Creating `.venv` fails
+Install the system venv package and retry:
+```sh
+sudo apt update && sudo apt install -y python3-venv
+```
+
+### 5. Gemini Desktop: *"We had trouble connecting to this server"*
+Run these checks while Bridger is running:
+1. Verify **Additional settings** in the Gemini Desktop connector dialog is set to **None**.
+2. Verify the MCP URL has no leading/trailing spaces and starts with `https://`.
+3. Test the public health endpoint from a terminal:
+   ```sh
+   tailscale funnel status
+   curl -i https://<your-host>/bridger/healthz
+   ```
+   You should get `HTTP/2 200` with `{"status": "ok", "service": "bridger-mcp", ...}`.
+4. If you get `502 Bad Gateway`, make sure Bridger is still running on port `3300` and no older Bridger instance is occupying the same port.
+
+### 6. Why do I only see 18 tools instead of 25?
+**18 tools** is the normal, complete Bridger `--profile full` setup. The extra **7 tools** (`niowl_*`) only appear when you explicitly pass `--niowl-dir /path/to/NiOwl` and then **Sync / Refresh** (or reconnect) your MCP connector.
 
 ---
 
