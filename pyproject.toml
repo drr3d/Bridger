@@ -36,6 +36,11 @@ dev = [
 [project.scripts]
 bridger = "bridger.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/drr3d/Bridger"
+Repository = "https://github.com/drr3d/Bridger"
+Issues = "https://github.com/drr3d/Bridger/issues"
+
 [tool.setuptools.packages.find]
 include = ["bridger*"]
 
