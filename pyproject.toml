@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bridger-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Open-source, LLM-agnostic coding MCP server bridging desktop and remote AI clients to local workspaces."
 readme = "README.md"
 license = { text = "MIT" }

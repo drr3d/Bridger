@@ -186,7 +186,7 @@ sh scripts/start.sh --dir /path/to/project-a --extra /path/to/project-b --profil
 On first launch, Bridger automatically generates a 192-bit access token, saves it outside your repo (`%LOCALAPPDATA%\Bridger\config.json` on Windows or `~/.config/bridger/config.json` on macOS/Linux), prints your endpoints, and copies the authenticated MCP URL to your clipboard:
 
 ```text
-=== Bridger v0.1.0 ===
+=== Bridger v0.2.0 ===
   Workspace : project -> /path/to/your/project
   Profile   : full (18 tools)
   Config    : ~/.config/bridger/config.json

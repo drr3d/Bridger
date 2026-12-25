@@ -5,6 +5,7 @@ import ipaddress
 import json
 from typing import Any, Dict, Optional
 
+from . import __version__
 from .addons import AddonManager
 from .config import BridgerError, WorkspaceManager
 
@@ -44,7 +45,7 @@ _UI_HTML = r"""<!doctype html>
 </head>
 <body>
   <div class="wrap">
-    <h1>Bridger Local Control</h1>
+    <h1>Bridger Local Control <span class="badge">v__BRIDGER_VERSION__</span></h1>
     <div class="sub">Loopback-only workspace &amp; external addon registry with Human-in-the-Loop (HITL) chat approval. Changes hot-reload immediately.</div>
     <div class="msg" id="msg"></div>
 
@@ -317,7 +318,7 @@ async def handle_local_ui(
 
     method = str(scope.get("method") or "GET").upper()
     if path in ("/ui", "/ui/"):
-        await _send_html(send, 200, _UI_HTML)
+        await _send_html(send, 200, _UI_HTML.replace("__BRIDGER_VERSION__", __version__))
         return True
 
     if path.startswith("/api/addons"):
