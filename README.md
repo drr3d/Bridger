@@ -1,4 +1,8 @@
-# Bridger
+<p align="center">
+  <img src="assets/logo.png" alt="Bridger Logo" width="128" />
+</p>
+
+<h1 align="center">Bridger</h1>
 
 **Open-source, LLM-agnostic coding MCP server** that bridges desktop and remote AI apps (such as Gemini Desktop, Claude Desktop, and any Streamable HTTP or `stdio` MCP host) to your local coding workspaces.
 
