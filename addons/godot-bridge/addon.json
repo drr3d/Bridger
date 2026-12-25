@@ -1,0 +1,16 @@
+{
+  "id": "godot-bridge",
+  "name": "Godot MCP Bridge",
+  "version": "1.0.0",
+  "description": "Connect Bridger to a running Godot 4.x Editor via the letsagents/godot-mcp TCP bridge (newline-delimited JSON on 127.0.0.1:6510) plus optional editor launch.",
+  "entry": "addon.py",
+  "author": "Bridger Community",
+  "permissions": ["loopback_tcp", "launch_editor"],
+  "default_config": {
+    "host": "127.0.0.1",
+    "port": 6510,
+    "timeout": 10.0,
+    "godot_exe": "",
+    "allow_remote": false
+  }
+}

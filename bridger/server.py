@@ -12,6 +12,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from . import __version__
+from .addons import AddonManager
 from .config import BridgerConfig, BridgerError, TOKEN_RE, Workspace, WorkspaceManager
 from .niowl_bridge import NiOwlBridge, register_niowl_tools
 from .security import AuditLogger
@@ -66,11 +67,13 @@ def build_mcp_server(
     niowl_bridge: Optional[NiOwlBridge] = None,
     proc_manager: Optional[ProcessManager] = None,
     workspace_manager: Optional[WorkspaceManager] = None,
+    addon_manager: Optional[AddonManager] = None,
 ) -> Tuple[MCPServer, List[str], ProcessManager]:
     """Construct an MCPServer with tools gated by ``config.profile`` (readonly | dev | full)."""
     pfx = config.tool_prefix
     profile = config.profile
     wm = workspace_manager or WorkspaceManager(config.workspaces)
+    am = addon_manager or AddonManager()
     audit = AuditLogger(config.audit_path)
     pm = proc_manager or ProcessManager()
     registered: List[str] = []
@@ -111,6 +114,7 @@ def build_mcp_server(
         f"- Use `{pfx}_symbols` and `{pfx}_references` for fast code navigation before reading large files.",
         f"- Prefer `{pfx}_edit_file` (with `expected_sha256` / `dry_run`) or `{pfx}_apply_patch` for atomic multi-file changes.",
         f"- Git mutations (`{pfx}_git_write`) are local-only; `git push`, `reset --hard`, and secret staging are always blocked.",
+        f"- External addons are managed via `{pfx}_addon_list`, `{pfx}_addon_request` (HITL approval on `/ui`), and `{pfx}_addon_call` (hot-reload).",
     ]
     if profile == "full":
         instructions_parts.append(
@@ -302,7 +306,15 @@ def build_mcp_server(
             allow_remote_probe=config.allow_remote_probe,
         )
 
-    # --- Dev tools (+6) ---
+    n_alist = f"{pfx}_addon_list"
+    registered.append(n_alist)
+
+    @mcp.tool(name=n_alist, annotations=_ANNOT_RO)
+    def addon_list(addon: str = "") -> str:
+        """List installed Bridger external addons, their enabled status, configuration, pending HITL requests, and available actions."""
+        return _call(n_alist, "", am.list_addons, addon_id=addon, include_actions=True)
+
+    # --- Dev tools (+9) ---
     if profile in ("dev", "full"):
         n_write = f"{pfx}_write_file"
         registered.append(n_write)
@@ -469,6 +481,28 @@ def build_mcp_server(
             """Queue a local folder addition request for Human-in-the-Loop (HITL) approval on the localhost /ui page."""
             return _call(n_wsreq, "", wm.request_workspace, path, name=name, reason=reason)
 
+        n_areq = f"{pfx}_addon_request"
+        registered.append(n_areq)
+
+        @mcp.tool(name=n_areq, annotations=_ANNOT_MUTATE)
+        def addon_request(
+            action: str,
+            path: str = "",
+            addon_id: str = "",
+            config: Optional[Dict[str, Any]] = None,
+            reason: str = "",
+        ) -> str:
+            """Queue an external addon management request (`install`, `enable`, `disable`, `configure`, `remove`) for HITL approval on localhost /ui."""
+            return _call(n_areq, "", am.request_addon, action, path=path, addon_id=addon_id, config=config, reason=reason)
+
+        n_acall = f"{pfx}_addon_call"
+        registered.append(n_acall)
+
+        @mcp.tool(name=n_acall, annotations=_ANNOT_MUTATE)
+        def addon_call(addon: str, action: str, args: Optional[Dict[str, Any]] = None) -> str:
+            """Invoke an action on an enabled external Bridger addon (hot-reloads immediately after approval on /ui)."""
+            return _call(n_acall, f"addon:{addon}", am.call_action, addon, action, args=args, workspaces=_ws())
+
     # --- Full tools (+3): background processes & interactive terminals ---
     if profile == "full":
         n_pstart = f"{pfx}_proc_start"
@@ -520,6 +554,7 @@ def build_mcp_server(
         registered.extend(register_niowl_tools(mcp, niowl_bridge))
 
     setattr(pm, "_bridger_wm", wm)
+    setattr(pm, "_bridger_am", am)
     return mcp, registered, pm
 
 
@@ -534,6 +569,7 @@ class TokenGateASGI:
         service_name: str = "bridger-mcp",
         profile: str = "dev",
         workspace_manager: Optional[WorkspaceManager] = None,
+        addon_manager: Optional[AddonManager] = None,
     ) -> None:
         if not TOKEN_RE.match(token or ""):
             raise BridgerError("weak_token", "Access token must be 16-128 URL-safe characters.", 400)
@@ -542,6 +578,7 @@ class TokenGateASGI:
         self.service_name = service_name
         self.profile = profile
         self.workspace_manager = workspace_manager
+        self.addon_manager = addon_manager
 
     async def __call__(self, scope: Dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http":
@@ -549,7 +586,7 @@ class TokenGateASGI:
             return
 
         path = str(scope.get("path") or "/")
-        if await handle_local_ui(scope, receive, send, self.workspace_manager):
+        if await handle_local_ui(scope, receive, send, self.workspace_manager, self.addon_manager):
             return
         sec_headers = [
             (b"content-type", b"application/json"),
@@ -619,14 +656,17 @@ def build_http_app(
     niowl_bridge: Optional[NiOwlBridge] = None,
     proc_manager: Optional[ProcessManager] = None,
     config_path: Optional[Path] = None,
+    addon_manager: Optional[AddonManager] = None,
 ) -> Tuple[Any, List[str], ProcessManager]:
     """Build a token-protected stateless Streamable HTTP ASGI app for Bridger."""
     shared_wm = WorkspaceManager(config.workspaces, config_path=config_path)
+    shared_am = addon_manager or AddonManager(config_path=config_path)
     mcp, tool_names, pm = build_mcp_server(
         config,
         niowl_bridge=niowl_bridge,
         proc_manager=proc_manager,
         workspace_manager=shared_wm,
+        addon_manager=shared_am,
     )
     starlette_app = mcp.streamable_http_app(
         json_response=True,
@@ -639,5 +679,6 @@ def build_http_app(
         service_name="bridger-mcp",
         profile=config.profile,
         workspace_manager=shared_wm,
+        addon_manager=shared_am,
     )
     return gated, tool_names, pm

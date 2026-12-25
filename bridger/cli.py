@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from . import __version__
+from .addons import AddonManager
 from .config import (
     BridgerConfig,
     BridgerError,
@@ -144,7 +145,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
 
     if args.mode == "stdio":
-        mcp, _, pm = build_mcp_server(config, niowl_bridge=niowl_bridge)
+        am = AddonManager(config_path=cfg_path)
+        mcp, _, pm = build_mcp_server(config, niowl_bridge=niowl_bridge, addon_manager=am)
         try:
             mcp.run("stdio")
         finally:
